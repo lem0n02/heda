@@ -1,0 +1,8 @@
+{
+  "name": "SocialFlow Personal",
+  "description": "Private, single-user multi-platform short video scheduler with Gemini AI content generation, platform-tailored captions, background publishing worker, and history tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
