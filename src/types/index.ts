@@ -73,6 +73,9 @@ export interface MediaMetadata {
   aspectRatio?: string; // e.g. "9:16"
   storagePath: string;
   storageUrl: string;
+  blobUrl?: string;
+  blobPathname?: string;
+  storageProvider?: 'vercel_blob' | 'google_drive' | 'local';
   driveFileId?: string;
   isStoredInDrive?: boolean;
   storageMessage?: string;

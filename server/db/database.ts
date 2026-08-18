@@ -260,6 +260,15 @@ class JsonDatabase {
     return Object.values(this.data.media);
   }
 
+  public deleteMedia(id: string): boolean {
+    if (this.data.media[id]) {
+      delete this.data.media[id];
+      this.persist();
+      return true;
+    }
+    return false;
+  }
+
   // Posts
   public getPosts(): Post[] {
     const posts = Object.values(this.data.posts);

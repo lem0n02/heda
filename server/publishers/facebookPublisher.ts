@@ -1,3 +1,4 @@
+import fs from 'fs';
 import { PlatformPublisher, PublishRequest, PublishResult } from './types';
 import { SocialAccount } from '../../src/types/index';
 
@@ -63,6 +64,31 @@ export class FacebookPublisher implements PlatformPublisher {
 
       const videoId = initData.video_id;
       const uploadUrl = initData.upload_url;
+
+      // Step 1.5: Upload video binary to Facebook upload_url if provided
+      if (uploadUrl) {
+        let fileBuffer: Buffer | null = null;
+        if (media.storagePath && fs.existsSync(media.storagePath)) {
+          fileBuffer = fs.readFileSync(media.storagePath);
+        } else if (media.blobUrl || (media.storageUrl && (media.storageUrl.startsWith('http://') || media.storageUrl.startsWith('https://')))) {
+          const fetchRes = await fetch(media.blobUrl || media.storageUrl!);
+          if (fetchRes.ok) {
+            fileBuffer = Buffer.from(await fetchRes.arrayBuffer());
+          }
+        }
+
+        if (fileBuffer) {
+          await fetch(uploadUrl, {
+            method: 'POST',
+            headers: {
+              'Authorization': `OAuth ${account.accessToken}`,
+              'offset': '0',
+              'file_size': fileBuffer.length.toString()
+            },
+            body: fileBuffer
+          });
+        }
+      }
 
       // Step 2: Publish / Finish reel
       // POST https://graph.facebook.com/v21.0/{page-id}/video_reels

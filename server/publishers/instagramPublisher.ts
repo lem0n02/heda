@@ -40,9 +40,12 @@ export class InstagramPublisher implements PlatformPublisher {
 
       // Step 1: Create IG Container for Reels
       // POST https://graph.facebook.com/v21.0/{ig-user-id}/media
+      const videoSourceUrl = media.blobUrl || media.storageUrl;
       const createUrl = new URL(`https://graph.facebook.com/v21.0/${igUserId}/media`);
       createUrl.searchParams.append('media_type', 'REELS');
-      createUrl.searchParams.append('video_url', media.storageUrl);
+      if (videoSourceUrl) {
+        createUrl.searchParams.append('video_url', videoSourceUrl);
+      }
       createUrl.searchParams.append('caption', fullCaption);
       createUrl.searchParams.append('access_token', account.accessToken);
 

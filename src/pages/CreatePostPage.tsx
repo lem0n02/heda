@@ -50,6 +50,7 @@ export const CreatePostPage: React.FC = () => {
   } | null>(null);
   const [mediaId, setMediaId] = useState<string | null>(null);
   const [uploadingMedia, setUploadingMedia] = useState<boolean>(false);
+  const [storageProvider, setStorageProvider] = useState<'vercel_blob' | 'google_drive' | 'local' | null>(null);
   const [isStoredInDrive, setIsStoredInDrive] = useState<boolean>(false);
   const [storageMessage, setStorageMessage] = useState<string | null>(null);
   const [videoContextNotes, setVideoContextNotes] = useState<string>('');
@@ -201,9 +202,12 @@ export const CreatePostPage: React.FC = () => {
       const data = await res.json();
       if (res.ok && data.success) {
         setMediaId(data.media.id);
-        setIsStoredInDrive(!!data.media.isStoredInDrive);
+        const prov = data.media.storageProvider || (data.media.blobUrl ? 'vercel_blob' : data.media.isStoredInDrive ? 'google_drive' : 'local');
+        setStorageProvider(prov);
+        setIsStoredInDrive(prov === 'google_drive');
         setStorageMessage(data.media.storageMessage || null);
-        addToast('success', 'Video ready for publishing', data.media.isStoredInDrive ? 'Stored in Google Drive' : 'Stored locally');
+        const storageLabel = prov === 'vercel_blob' ? 'Vercel Blob' : prov === 'google_drive' ? 'Google Drive' : 'Local Storage';
+        addToast('success', 'Video ready for publishing', `Stored securely in ${storageLabel}`);
       } else {
         addToast('error', 'Video upload failed', data.error || 'Could not save video');
       }
@@ -675,8 +679,18 @@ export const CreatePostPage: React.FC = () => {
                   </div>
                   <div className="flex justify-between text-[#a1a1aa]">
                     <span>Storage:</span>
-                    <span className={isStoredInDrive || editingPost?.media?.isStoredInDrive ? "text-emerald-400 font-semibold" : "text-blue-400 font-semibold"}>
-                      {isStoredInDrive || editingPost?.media?.isStoredInDrive ? "Google Drive" : "Server Local"}
+                    <span className={
+                      storageProvider === 'vercel_blob' || editingPost?.media?.storageProvider === 'vercel_blob' || editingPost?.media?.blobUrl
+                        ? "text-emerald-400 font-semibold"
+                        : isStoredInDrive || editingPost?.media?.isStoredInDrive
+                        ? "text-blue-400 font-semibold"
+                        : "text-amber-400 font-semibold"
+                    }>
+                      {storageProvider === 'vercel_blob' || editingPost?.media?.storageProvider === 'vercel_blob' || editingPost?.media?.blobUrl
+                        ? "Vercel Blob"
+                        : isStoredInDrive || editingPost?.media?.isStoredInDrive
+                        ? "Google Drive"
+                        : "Server Local"}
                     </span>
                   </div>
                   {storageMessage && (

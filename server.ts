@@ -7,6 +7,7 @@ import bcrypt from 'bcryptjs';
 import { createServer as createViteServer } from 'vite';
 import { db } from './server/db/database';
 import { geminiService } from './server/services/ai/geminiService';
+import { vercelBlobService } from './server/services/storage/vercelBlobService';
 import { googleDriveService } from './server/services/storage/googleDriveService';
 import { publisherManager } from './server/publishers/publisherManager';
 import { schedulerWorker } from './server/workers/schedulerWorker';
@@ -15,26 +16,15 @@ import { PlatformType, Post, MediaMetadata } from './src/types/index';
 const app = express();
 const PORT = 3000;
 
-// Ensure upload & data directories exist
+// Upload directory for local development fallback only (never used in production with Vercel Blob)
 const UPLOADS_DIR = path.join(process.cwd(), '.data', 'uploads');
 if (!fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
 
-// Multer Storage Configuration
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    cb(null, UPLOADS_DIR);
-  },
-  filename: (_req, file, cb) => {
-    const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    const ext = path.extname(file.originalname) || '.mp4';
-    cb(null, `video-${uniqueSuffix}${ext}`);
-  }
-});
-
+// Multer Storage Configuration (In-memory buffer for direct cloud upload to Vercel Blob)
 const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: {
     fileSize: 500 * 1024 * 1024 // 500 MB max for short videos
   },
@@ -188,7 +178,7 @@ app.post('/api/auth/change-password', (req, res) => {
   });
 });
 
-// 2. Media Upload & Google Drive Primary Storage
+// 2. Media Upload (Production Vercel Blob Cloud Storage)
 app.post('/api/media/upload', upload.single('video'), async (req, res) => {
   if (!req.file) {
     return res.status(400).json({ success: false, error: 'No video file provided' });
@@ -196,105 +186,148 @@ app.post('/api/media/upload', upload.single('video'), async (req, res) => {
 
   const file = req.file;
   const isProd = process.env.NODE_ENV === 'production';
+  const isBlobConfigured = vercelBlobService.isConfigured();
   const { duration, width, height, aspectRatio, previewFrameBase64 } = req.body;
 
-  const driveStatus = googleDriveService.getStatus();
-  const token = await googleDriveService.getValidAccessToken();
-
-  // In production, Google Drive is mandatory for persistent video storage
-  if (isProd && (!driveStatus.isConfigured || !token)) {
-    // Delete local temporary upload immediately
-    try {
-      if (fs.existsSync(file.path)) {
-        fs.unlinkSync(file.path);
-      }
-    } catch (cleanupErr) {
-      console.error('Failed to clean temp file:', cleanupErr);
-    }
-
+  // In production, Vercel Blob is mandatory. Never silently fall back to local disk.
+  if (isProd && !isBlobConfigured) {
     return res.status(400).json({
       success: false,
-      error: 'Google Drive is not connected. Connect Google Drive in Settings → Accounts before uploading production videos.'
+      error: 'Production video storage is not configured.'
     });
   }
 
   const mediaId = `media-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-  let storageUrl = `/uploads/${file.filename}`;
 
-  // Attempt Google Drive Primary Upload
-  let driveResult = { isStoredInDrive: false, driveFileId: undefined as string | undefined, message: '' };
-  try {
-    const driveUpload = await googleDriveService.uploadVideo(file.path, file.originalname, file.mimetype);
-    driveResult = {
-      isStoredInDrive: driveUpload.isStoredInDrive,
-      driveFileId: driveUpload.driveFileId,
-      message: driveUpload.message
-    };
+  // Primary Production Storage: Vercel Blob
+  if (isBlobConfigured) {
+    try {
+      const blobResult = await vercelBlobService.uploadVideo(file.buffer, file.originalname, file.mimetype);
 
-    // If uploaded successfully to Google Drive, clean temporary local video file
-    if (driveUpload.isStoredInDrive && isProd) {
-      try {
-        if (fs.existsSync(file.path)) {
-          fs.unlinkSync(file.path);
+      const mediaRecord: MediaMetadata = {
+        id: mediaId,
+        fileName: file.originalname,
+        originalName: file.originalname,
+        mimeType: file.mimetype,
+        size: file.size,
+        duration: duration ? parseFloat(duration) : undefined,
+        width: width ? parseInt(width, 10) : undefined,
+        height: height ? parseInt(height, 10) : undefined,
+        aspectRatio: aspectRatio || '9:16',
+        storagePath: '',
+        storageUrl: blobResult.url,
+        blobUrl: blobResult.url,
+        blobPathname: blobResult.pathname,
+        storageProvider: 'vercel_blob',
+        storageMessage: 'Stored securely in Vercel Blob.',
+        previewFrameUrl: previewFrameBase64 || undefined,
+        createdAt: new Date().toISOString()
+      };
+
+      db.saveMedia(mediaRecord);
+
+      return res.json({
+        success: true,
+        media: mediaRecord,
+        storageStatus: {
+          provider: 'vercel_blob',
+          url: blobResult.url,
+          pathname: blobResult.pathname,
+          message: 'Stored securely in Vercel Blob.'
         }
-      } catch (e) {
-        console.error('Temp file cleanup error:', e);
-      }
-      storageUrl = '';
-    }
-  } catch (err: any) {
-    if (isProd) {
-      try {
-        if (fs.existsSync(file.path)) {
-          fs.unlinkSync(file.path);
-        }
-      } catch (e) {}
+      });
+    } catch (err: any) {
+      console.error('[Upload] Vercel Blob upload failed:', err);
       return res.status(500).json({
         success: false,
-        error: `Google Drive upload failed: ${err.message || 'Unknown error'}. Video was not saved.`
+        error: `Vercel Blob upload failed: ${err.message || 'Unknown error'}. Video was not saved.`
       });
     }
-    driveResult.message = `Google Drive note: ${err.message || 'Stored in local dev storage.'}`;
   }
 
-  const mediaRecord: MediaMetadata = {
-    id: mediaId,
-    fileName: file.filename,
-    originalName: file.originalname,
-    mimeType: file.mimetype,
-    size: file.size,
-    duration: duration ? parseFloat(duration) : undefined,
-    width: width ? parseInt(width, 10) : undefined,
-    height: height ? parseInt(height, 10) : undefined,
-    aspectRatio: aspectRatio || '9:16',
-    storagePath: driveResult.isStoredInDrive ? '' : file.path,
-    storageUrl: storageUrl || undefined,
-    driveFileId: driveResult.driveFileId,
-    isStoredInDrive: driveResult.isStoredInDrive,
-    storageMessage: driveResult.message || (driveResult.isStoredInDrive ? 'Stored securely in Google Drive.' : 'Stored in local dev storage.'),
-    previewFrameUrl: previewFrameBase64 || undefined,
-    createdAt: new Date().toISOString()
-  };
+  // Development Fallback Only (when running locally without BLOB_READ_WRITE_TOKEN)
+  try {
+    const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
+    const ext = path.extname(file.originalname) || '.mp4';
+    const filename = `video-${uniqueSuffix}${ext}`;
+    const localPath = path.join(UPLOADS_DIR, filename);
+    fs.writeFileSync(localPath, file.buffer);
 
-  db.saveMedia(mediaRecord);
+    const mediaRecord: MediaMetadata = {
+      id: mediaId,
+      fileName: filename,
+      originalName: file.originalname,
+      mimeType: file.mimetype,
+      size: file.size,
+      duration: duration ? parseFloat(duration) : undefined,
+      width: width ? parseInt(width, 10) : undefined,
+      height: height ? parseInt(height, 10) : undefined,
+      aspectRatio: aspectRatio || '9:16',
+      storagePath: localPath,
+      storageUrl: `/uploads/${filename}`,
+      storageProvider: 'local',
+      storageMessage: 'Stored in local dev storage.',
+      previewFrameUrl: previewFrameBase64 || undefined,
+      createdAt: new Date().toISOString()
+    };
 
-  res.json({
-    success: true,
-    media: mediaRecord,
-    storageStatus: {
-      isStoredInDrive: mediaRecord.isStoredInDrive,
-      driveFileId: mediaRecord.driveFileId,
-      message: mediaRecord.storageMessage
-    }
-  });
+    db.saveMedia(mediaRecord);
+
+    return res.json({
+      success: true,
+      media: mediaRecord,
+      storageStatus: {
+        provider: 'local',
+        message: 'Stored in local dev storage.'
+      }
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: `Local dev file save failed: ${err.message || 'Unknown error'}`
+    });
+  }
 });
 
+// Media Detail & Deletion
 app.get('/api/media/:id', (req, res) => {
   const media = db.getMedia(req.params.id);
   if (!media) {
     return res.status(404).json({ success: false, error: 'Media not found' });
   }
   res.json({ success: true, media });
+});
+
+app.delete('/api/media/:id', async (req, res) => {
+  const media = db.getMedia(req.params.id);
+  if (!media) {
+    return res.status(404).json({ success: false, error: 'Media not found' });
+  }
+
+  // Delete actual Blob object from Vercel Blob
+  if (media.blobUrl || media.blobPathname || (media.storageUrl && media.storageUrl.includes('blob.vercel-storage.com'))) {
+    const target = media.blobUrl || media.blobPathname || media.storageUrl;
+    await vercelBlobService.deleteBlob(target);
+  }
+
+  // Clean local dev file if exists
+  if (media.storagePath && fs.existsSync(media.storagePath)) {
+    try {
+      fs.unlinkSync(media.storagePath);
+    } catch (e) {}
+  }
+
+  db.deleteMedia(media.id);
+  res.json({ success: true, message: 'Media and storage object deleted successfully' });
+});
+
+// Storage Provider Status Endpoint
+app.get('/api/storage/status', (_req, res) => {
+  res.json({
+    success: true,
+    vercelBlob: vercelBlobService.getStatus(),
+    isProduction: process.env.NODE_ENV === 'production'
+  });
 });
 
 // Google Drive Storage Management
@@ -528,12 +561,39 @@ app.put('/api/posts/:id', (req, res) => {
   res.json({ success: true, post: updated });
 });
 
-app.delete('/api/posts/:id', (req, res) => {
+app.delete('/api/posts/:id', async (req, res) => {
+  const post = db.getPost(req.params.id);
+  if (!post) {
+    return res.status(404).json({ success: false, error: 'Post not found' });
+  }
+
+  // If this was the only post referencing this media, delete the media and Vercel Blob object
+  if (post.mediaId) {
+    const allPosts = db.getPosts();
+    const otherPostsUsingMedia = allPosts.filter(p => p.id !== post.id && p.mediaId === post.mediaId);
+
+    if (otherPostsUsingMedia.length === 0) {
+      const media = db.getMedia(post.mediaId);
+      if (media) {
+        if (media.blobUrl || media.blobPathname || (media.storageUrl && media.storageUrl.includes('blob.vercel-storage.com'))) {
+          const target = media.blobUrl || media.blobPathname || media.storageUrl;
+          await vercelBlobService.deleteBlob(target);
+        }
+        if (media.storagePath && fs.existsSync(media.storagePath)) {
+          try {
+            fs.unlinkSync(media.storagePath);
+          } catch (e) {}
+        }
+        db.deleteMedia(media.id);
+      }
+    }
+  }
+
   const deleted = db.deletePost(req.params.id);
   if (!deleted) {
     return res.status(404).json({ success: false, error: 'Post not found' });
   }
-  res.json({ success: true });
+  res.json({ success: true, message: 'Post and associated media deleted' });
 });
 
 // Immediate Publish Now action

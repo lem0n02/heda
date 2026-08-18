@@ -93,15 +93,37 @@ export class YouTubePublisher implements PlatformPublisher {
         };
       }
 
-      // Read file binary and stream to uploadUrl
-      if (!fs.existsSync(media.storagePath)) {
-        return {
-          success: false,
-          errorMessage: `Video file not found at path: ${media.storagePath}`
-        };
+      // Read file binary from local disk or cloud Blob URL and stream to uploadUrl
+      let fileBuffer: Buffer | null = null;
+
+      if (media.storagePath && fs.existsSync(media.storagePath)) {
+        fileBuffer = fs.readFileSync(media.storagePath);
+      } else if (media.storageUrl && (media.storageUrl.startsWith('http://') || media.storageUrl.startsWith('https://'))) {
+        const fetchRes = await fetch(media.storageUrl);
+        if (!fetchRes.ok) {
+          return {
+            success: false,
+            errorMessage: `Failed to download video from storage URL (${fetchRes.status} ${fetchRes.statusText})`
+          };
+        }
+        fileBuffer = Buffer.from(await fetchRes.arrayBuffer());
+      } else if (media.blobUrl) {
+        const fetchRes = await fetch(media.blobUrl);
+        if (!fetchRes.ok) {
+          return {
+            success: false,
+            errorMessage: `Failed to download video from Vercel Blob (${fetchRes.status} ${fetchRes.statusText})`
+          };
+        }
+        fileBuffer = Buffer.from(await fetchRes.arrayBuffer());
       }
 
-      const fileBuffer = fs.readFileSync(media.storagePath);
+      if (!fileBuffer) {
+        return {
+          success: false,
+          errorMessage: `Video file not accessible from storage path or cloud storage URL.`
+        };
+      }
       const uploadResponse = await fetch(uploadUrl, {
         method: 'PUT',
         headers: {

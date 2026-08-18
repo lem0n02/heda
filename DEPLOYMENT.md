@@ -3,7 +3,7 @@
 ## Target Architecture
 - **Frontend & Serverless Hosting**: Vercel (React 19 Vite SPA + Express Serverless API Engine)
 - **Database**: Supabase PostgreSQL (`DATABASE_URL`)
-- **Video Storage**: Google Drive API v3 (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`)
+- **Production Video Storage**: Vercel Blob (`BLOB_READ_WRITE_TOKEN`) via `@vercel/blob`
 - **AI Intelligence**: Google Gemini 3.7 Flash (`GEMINI_API_KEY`)
 - **Scheduler Engine**: Secure Serverless Endpoint (`/api/scheduler/run`) triggered by External Cron (Cron-job.org / GitHub Actions / Vercel Cron)
 

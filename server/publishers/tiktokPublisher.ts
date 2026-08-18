@@ -56,7 +56,7 @@ export class TikTokPublisher implements PlatformPublisher {
           },
           source_info: {
             source: 'PULL_FROM_URL',
-            video_url: media.storageUrl
+            video_url: media.blobUrl || media.storageUrl
           }
         })
       });
