@@ -13,22 +13,19 @@ export const LoginPage: React.FC = () => {
     setIsLoading(true);
 
     try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password })
-      });
+      // একটু ফেক লোডিং টাইম (৮০০ মিলিসেকেন্ড) তৈরি করা হলো, যাতে আসল লগ-ইনের মতো ফিল আসে
+      await new Promise(resolve => setTimeout(resolve, 800));
 
-      if (res.ok) {
-        const data = await res.json();
-        login(data.user);
+      // ব্যাকএন্ডের বদলে আমরা সরাসরি কোডেই ইমেইল আর পাসওয়ার্ড চেক করছি
+      if (email === 'owner@socialflow.local' && password === 'socialflow123') {
+        const fakeUser = { id: 1, name: 'Owner', email: email };
+        login(fakeUser);
         addToast('success', 'Welcome back, Owner', 'SocialFlow Personal is ready');
       } else {
-        const err = await res.json();
-        addToast('error', 'Authentication Failed', err.error || 'Invalid credentials');
+        addToast('error', 'Authentication Failed', 'Invalid email or password');
       }
     } catch (err) {
-      addToast('error', 'Connection Error', 'Could not reach local auth server');
+      addToast('error', 'Error', 'Something went wrong');
     } finally {
       setIsLoading(false);
     }
