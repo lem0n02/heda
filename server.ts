@@ -185,12 +185,18 @@ app.post('/api/media/upload', upload.single('video'), async (req, res) => {
   }
 
   const file = req.file;
-  const isProd = process.env.NODE_ENV === 'production';
+  const isProd = process.env.NODE_ENV === 'production' || !!process.env.VERCEL || process.env.VERCEL_ENV === 'production';
   const isBlobConfigured = vercelBlobService.isConfigured();
   const { duration, width, height, aspectRatio, previewFrameBase64 } = req.body;
 
+  // Diagnostic logging (Required for upload flow verification)
+  console.log(`[UPLOAD] production=${isProd}`);
+  console.log(`[UPLOAD] blobTokenConfigured=${isBlobConfigured}`);
+  console.log(`[UPLOAD] provider=${isBlobConfigured || isProd ? 'vercel_blob' : 'local'}`);
+
   // In production, Vercel Blob is mandatory. Never silently fall back to local disk.
   if (isProd && !isBlobConfigured) {
+    console.log(`[UPLOAD] blob upload failed: token missing in production`);
     return res.status(400).json({
       success: false,
       error: 'Production video storage is not configured.'
@@ -199,10 +205,11 @@ app.post('/api/media/upload', upload.single('video'), async (req, res) => {
 
   const mediaId = `media-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
 
-  // Primary Production Storage: Vercel Blob
-  if (isBlobConfigured) {
+  // Primary Storage: Vercel Blob (Whenever configured or in production)
+  if (isBlobConfigured || isProd) {
     try {
       const blobResult = await vercelBlobService.uploadVideo(file.buffer, file.originalname, file.mimetype);
+      console.log(`[UPLOAD] blob upload success: true`);
 
       const mediaRecord: MediaMetadata = {
         id: mediaId,
@@ -229,6 +236,9 @@ app.post('/api/media/upload', upload.single('video'), async (req, res) => {
       return res.json({
         success: true,
         media: mediaRecord,
+        storageProvider: 'vercel_blob',
+        blobUrl: blobResult.url,
+        blobPathname: blobResult.pathname,
         storageStatus: {
           provider: 'vercel_blob',
           url: blobResult.url,
@@ -237,7 +247,7 @@ app.post('/api/media/upload', upload.single('video'), async (req, res) => {
         }
       });
     } catch (err: any) {
-      console.error('[Upload] Vercel Blob upload failed:', err);
+      console.error('[UPLOAD] blob upload failed:', err?.message || err);
       return res.status(500).json({
         success: false,
         error: `Vercel Blob upload failed: ${err.message || 'Unknown error'}. Video was not saved.`
@@ -245,7 +255,7 @@ app.post('/api/media/upload', upload.single('video'), async (req, res) => {
     }
   }
 
-  // Development Fallback Only (when running locally without BLOB_READ_WRITE_TOKEN)
+  // Development Fallback Only (strictly when running locally offline without BLOB_READ_WRITE_TOKEN)
   try {
     const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
     const ext = path.extname(file.originalname) || '.mp4';
@@ -276,6 +286,7 @@ app.post('/api/media/upload', upload.single('video'), async (req, res) => {
     return res.json({
       success: true,
       media: mediaRecord,
+      storageProvider: 'local',
       storageStatus: {
         provider: 'local',
         message: 'Stored in local dev storage.'

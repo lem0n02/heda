@@ -121,13 +121,19 @@ export const CreatePostPage: React.FC = () => {
   // Load existing editing post if passed
   useEffect(() => {
     if (editingPost) {
-      if (editingPost.media?.storageUrl) {
-        setPreviewUrl(editingPost.media.storageUrl);
+      if (editingPost.media) {
+        if (editingPost.media.storageUrl) {
+          setPreviewUrl(editingPost.media.storageUrl);
+        }
         setMediaId(editingPost.mediaId);
         setVideoDuration(editingPost.media.duration || null);
         setVideoWidth(editingPost.media.width || null);
         setVideoHeight(editingPost.media.height || null);
         setAspectRatio(editingPost.media.aspectRatio || '9:16');
+        const prov = editingPost.media.storageProvider || (editingPost.media.blobUrl ? 'vercel_blob' : editingPost.media.isStoredInDrive ? 'google_drive' : 'local');
+        setStorageProvider(prov);
+        setIsStoredInDrive(prov === 'google_drive');
+        setStorageMessage(editingPost.media.storageMessage || null);
       }
       setVideoContextNotes(editingPost.notes || '');
       setSchedulingMode(editingPost.schedulingMode || 'same_time');

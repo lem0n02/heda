@@ -10,10 +10,17 @@ export interface VercelBlobUploadResult {
 
 export class VercelBlobService {
   /**
+   * Retrieves the Vercel Blob read/write token from environment variables.
+   */
+  public getToken(): string | undefined {
+    return process.env.BLOB_READ_WRITE_TOKEN?.trim() || process.env.VERCEL_BLOB_READ_WRITE_TOKEN?.trim();
+  }
+
+  /**
    * Returns true if BLOB_READ_WRITE_TOKEN environment variable is present and non-empty.
    */
   public isConfigured(): boolean {
-    const token = process.env.BLOB_READ_WRITE_TOKEN?.trim();
+    const token = this.getToken();
     return !!token && token.length > 0;
   }
 
@@ -26,7 +33,7 @@ export class VercelBlobService {
     originalFileName: string,
     mimeType: string = 'video/mp4'
   ): Promise<VercelBlobUploadResult> {
-    const token = process.env.BLOB_READ_WRITE_TOKEN?.trim();
+    const token = this.getToken();
     if (!token) {
       throw new Error('Production video storage is not configured.');
     }
@@ -54,7 +61,7 @@ export class VercelBlobService {
    * If the blob is already missing or deletion fails with 404, handles cleanly.
    */
   public async deleteBlob(urlOrPathname: string): Promise<boolean> {
-    const token = process.env.BLOB_READ_WRITE_TOKEN?.trim();
+    const token = this.getToken();
     if (!token || !urlOrPathname) {
       return false;
     }
